@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "name": "wave-mprage-phantom",
+  "description": "3D Wave-MPRAGE phantom scan with the integrated FLASH wave calibration: one Siemens TWIX file and the matching Pulseq sequence.",
+  "status": "pending",
+  "download_url": null,
+  "archive_filename": "wave-mprage-phantom-v1.zip",
+  "archive_size_bytes": null,
+  "archive_sha256": null,
+  "license": null,
+  "files": [
+    {
+      "role": "twix",
+      "path": "meas_wave_mprage_phantom.dat",
+      "size_bytes": null,
+      "sha256": null,
+      "description": "Integrated Siemens TWIX measurement, de-identified: MPRAGE k-space in the image container, the appended FLASH calibration in refscan SETs 0-4 (four PSF projection sets and the ACS) and the embedded noise scan."
+    },
+    {
+      "role": "seq",
+      "path": "wave_mprage_phantom.seq",
+      "size_bytes": null,
+      "sha256": null,
+      "description": "The exact integrated Pulseq file (MPRAGE plus FLASH calibration) that acquired the TWIX file, exported by seq/mprage_3d_wave_with_flash_calibration.m."
+    }
+  ],
+  "reconstruction": {
+    "script": "recon/recon_wave_mprage_from_twix_integrated_nifti.py",
+    "inputs": [
+      {
+        "role": "twix",
+        "flag": "--twix",
+        "pattern": "*.dat"
+      },
+      {
+        "role": "seq",
+        "flag": "--seq",
+        "pattern": "*.seq"
+      }
+    ],
+    "output_flag": "--out",
+    "arguments": [
+      "--wave-mode",
+      "auto"
+    ],
+    "environment_defaults": {
+      "PYTHON_BIN": "{python}"
+    },
+    "requirements": {
+      "python_modules": [
+        "numpy",
+        "scipy",
+        "matplotlib",
+        "torch",
+        "sigpy",
+        "pypulseq",
+        "mapvbvd",
+        "nibabel",
+        "joblib"
+      ],
+      "executables": [
+        {
+          "name": "bash",
+          "purpose": "runs the BART wrapper scripts in recon/bart/"
+        },
+        {
+          "name": "bart",
+          "env_var": "BART_BIN",
+          "purpose": "BART ecalib and GPU wave or pics reconstruction",
+          "probe": [
+            "version",
+            "-V"
+          ],
+          "probe_expect": "CUDA=1",
+          "probe_hint": "this BART build reports no CUDA support (bart version -V lacks CUDA=1); the default reconstruction runs bart wave -g or bart pics -g"
+        }
+      ],
+      "nvidia_gpu": true
+    },
+    "resources": {
+      "runtime_minutes": null,
+      "peak_gpu_memory_gib": null,
+      "peak_ram_gib": null,
+      "output_disk_gib": null
+    },
+    "notes": [
+      "Default path: BART ecalib, then GPU wavelet/FISTA (bart wave -w -f -g for Wave data, bart pics -g for no-wave data); --wave-mode auto selects the forward model from the sequence.",
+      "GPU memory grows with the matrix and the number of virtual coils (default 12). For reference, a 1 mm whole-head Wave-MPRAGE with 24 virtual coils peaked at about 23 GB in bart wave.",
+      "Magnitude NIfTI files are written below <output>/nifti/. A rerun with the same output folder reuses complete BART results; append -- --no-resume to recompute."
+    ]
+  }
+}

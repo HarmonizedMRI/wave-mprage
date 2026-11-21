@@ -222,3 +222,7 @@ __marimo__/
 *path_settings.json
 *temp*
 /evaluation/output/
+
+# Phantom example: downloaded data and reconstruction outputs
+/examples/phantom/data/
+/examples/phantom/output/

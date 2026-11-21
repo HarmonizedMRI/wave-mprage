@@ -33,6 +33,8 @@ The repository has two intentionally separate parts:
 │   │   └── bart_utils/
 │   ├── tests/
 │   └── utils/
+├── examples/
+│   └── phantom/
 └── external/
 ```
 
@@ -314,6 +316,21 @@ The following compatibility aliases remain accepted:
 The old shared `--data-folder` argument is no longer needed because `--twix` and `--seq` accept direct absolute or relative paths.
 
 See [Reconstruction](docs/reconstruction.md) for the pipeline, ESPIRiT calibration modes, crop and CPU-worker behavior, input assumptions, complete command-line interface, output files, and NIfTI conventions. The reconstruction guide also documents the optional `smooth` and `sine-line` PSF coefficient-processing modes; troubleshooting guidance explains CPU sizing with `lscpu`, crop/support checks, sine-line use, and safe reuse of an existing mode-specific coil calibration.
+
+## Phantom example
+
+[`examples/phantom/`](examples/phantom/README.md) downloads a public
+Wave-MPRAGE phantom scan after asking for consent and runs the integrated
+reconstruction on it:
+
+```bash
+uv run python examples/phantom/run_phantom_demo.py --dry-run   # checks and command only
+uv run python examples/phantom/run_phantom_demo.py
+```
+
+**Status:** the phantom dataset is not published yet. Its download link will
+be added to `examples/phantom/phantom_dataset.json`; until then the scripts
+report that the data are not available.
 
 ## Documentation
 
