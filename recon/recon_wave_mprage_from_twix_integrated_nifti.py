@@ -20,6 +20,10 @@ Notes:
     - This script assumes the integrated refscan layout uses the first four
       refscan sets for nowave/wave sin/cos PSF calibration projections and the
       last refscan set for the ACS block used by coil compression/ESPIRiT.
+    - The LIN/PAR label polarity of the refscan and imaging readouts is
+      measured from the sequence; it selects the refscan ACS reversal, the
+      PSF-composition coordinate signs, and the default yflip/zflip, so
+      sequences from earlier and current generator versions both work.
     - Future updates may add retro low-resolution reconstruction.
     - Optional NIfTI export can save cropped-readout magnitude and phase
       images using orientation from the input MPRAGE TWIX file.
@@ -79,6 +83,12 @@ from utils.psf_coefficient_processing import (
 )
 
 from utils.wave_cg_sense_precondition import cg_sense_wave, fft3call, ifft3call, fftc_dim, ifftc_dim
+from utils.sequence_pe_polarity import (
+    PE_AXES,
+    SequencePEPolarity,
+    read_sequence_pe_polarity,
+    refscan_index_transform_record,
+)
 
 # Global plotting style: increase font sizes for all figures in this notebook/script.
 plt.rcParams.update({
@@ -97,49 +107,62 @@ READOUT_OVERSAMPLING_REMOVAL = {
     "fft_normalization": "ortho",
 }
 
-# TWIX MDH counters increase with the physical refscan gradients but decrease
-# with the physical MPRAGE gradients on both phase-encode axes. Align the
-# centered refscan ACS to MPRAGE indices before sensitivity-map estimation,
-# and express projection-calibration phase slopes on that same imaging grid.
+# The PE conventions are measured from each Pulseq file (see
+# utils/sequence_pe_polarity.py). The constants below hold the values of the
+# current public generator, whose TWIX MDH counters increase with the physical
+# refscan gradients but decrease with the physical MPRAGE gradients on both
+# phase-encode axes. Helpers use them only as defaults for external callers;
+# main() always passes the measured values. Sequences from the July 2026
+# generator share one polarity between refscan and MPRAGE and therefore use
+# coordinate signs (+1, +1), no refscan reversal, and yflip/zflip = -1.
 CALIBRATION_TO_IMAGING_PE_COORDINATE_SIGN = (-1, -1)
 PSF_COMPOSITION_VERSION = 4
-REFSCAN_TO_IMAGING_PE_INDEX_TRANSFORM = {
-    "version": 1,
-    "method": "centered-reverse",
-    "axes": ["LIN", "PAR"],
-    "roll_after_flip": 1,
-}
+REFSCAN_TO_IMAGING_PE_INDEX_TRANSFORM = refscan_index_transform_record(PE_AXES)
 
 
-def _current_psf_composition_provenance():
-    """Return the manifest identity of the PSF used by BART's forward model."""
+def _current_psf_composition_provenance(
+    coordinate_signs=CALIBRATION_TO_IMAGING_PE_COORDINATE_SIGN,
+):
+    """Return the manifest identity of the PSF used by BART's forward model.
+
+    Args:
+        coordinate_signs: LIN/PAR calibration-to-imaging coordinate signs used
+            in PSF composition.
+
+    Returns:
+        Manifest fields identifying the PSF composition.
+    """
 
     return {
         "version": PSF_COMPOSITION_VERSION,
         "calibration_to_imaging_pe_coordinate_sign": {
-            "LIN": CALIBRATION_TO_IMAGING_PE_COORDINATE_SIGN[0],
-            "PAR": CALIBRATION_TO_IMAGING_PE_COORDINATE_SIGN[1],
+            "LIN": int(coordinate_signs[0]),
+            "PAR": int(coordinate_signs[1]),
         },
         "constant_phase_sign": 1,
         "bart_forward_application": "direct",
     }
 
 
-def _bart_coil_calibration_provenance(espirit_crop, ncc, prewhiten=False):
+def _bart_coil_calibration_provenance(
+    espirit_crop,
+    ncc,
+    prewhiten=False,
+    refscan_transform=REFSCAN_TO_IMAGING_PE_INDEX_TRANSFORM,
+):
     """Return the BART sensitivity-estimation identity used for safe resume.
 
     Args:
         espirit_crop: BART ecalib eigenvalue crop threshold.
         ncc: Number of virtual coils retained after coil compression.
         prewhiten: Whether embedded-noise prewhitening precedes compression.
+        refscan_transform: Refscan-to-imaging PE index transform record.
 
     Returns:
         Manifest fields identifying PE alignment and BART map calibration.
     """
     provenance = {
-        "refscan_to_imaging_pe_index_transform": (
-            REFSCAN_TO_IMAGING_PE_INDEX_TRANSFORM
-        ),
+        "refscan_to_imaging_pe_index_transform": dict(refscan_transform),
         "bart_ecalib": {
             "maps": 1,
             "crop": float(espirit_crop),
@@ -186,6 +209,12 @@ def main():
     resume = cfg["resume"]
     prewhiten = cfg["prewhiten"]
     wavelet_regularization = cfg["wavelet_regularization"]
+    # PE conventions measured from the Pulseq labels and trajectory; they
+    # select the refscan ACS reversal and the PSF-composition signs below.
+    pe_polarity = cfg["pe_polarity"]
+    calibration_to_imaging_sign = pe_polarity.calibration_to_imaging_sign
+    refscan_reversed_axes = pe_polarity.reversed_axes
+    refscan_transform = pe_polarity.refscan_to_imaging_index_transform()
 
     seq = pp.Sequence()
     seq.read(mprage_seq_file, remove_duplicates=False)
@@ -246,11 +275,16 @@ def main():
                     source_twix=mprage_data_file,
                     source_seq=mprage_seq_file,
                     expected_psf_composition=(
-                        _current_psf_composition_provenance()
+                        _current_psf_composition_provenance(
+                            calibration_to_imaging_sign
+                        )
                     ),
                     expected_coil_calibration=(
                         _bart_coil_calibration_provenance(
-                            espirit_crop, ncc_requested, prewhiten
+                            espirit_crop,
+                            ncc_requested,
+                            prewhiten,
+                            refscan_transform=refscan_transform,
                         )
                     ),
                     allow_legacy_provenance=(
@@ -265,9 +299,14 @@ def main():
                     bart_folder,
                     source_twix=mprage_data_file,
                     source_seq=mprage_seq_file,
-                    expected_psf_composition=_current_psf_composition_provenance(),
+                    expected_psf_composition=_current_psf_composition_provenance(
+                        calibration_to_imaging_sign
+                    ),
                     expected_coil_calibration=_bart_coil_calibration_provenance(
-                        espirit_crop, ncc_requested, prewhiten
+                        espirit_crop,
+                        ncc_requested,
+                        prewhiten,
+                        refscan_transform=refscan_transform,
                     ),
                     allow_legacy_provenance=False,
                 )
@@ -280,7 +319,10 @@ def main():
                     source_twix=mprage_data_file,
                     source_seq=mprage_seq_file,
                     expected_coil_calibration=_bart_coil_calibration_provenance(
-                        espirit_crop, ncc_requested, prewhiten
+                        espirit_crop,
+                        ncc_requested,
+                        prewhiten,
+                        refscan_transform=refscan_transform,
                     ),
                     allow_legacy_provenance=False,
                 )
@@ -291,7 +333,10 @@ def main():
                     source_twix=mprage_data_file,
                     source_seq=mprage_seq_file,
                     expected_coil_calibration=_bart_coil_calibration_provenance(
-                        espirit_crop, ncc_requested, prewhiten
+                        espirit_crop,
+                        ncc_requested,
+                        prewhiten,
+                        refscan_transform=refscan_transform,
                     ),
                     allow_legacy_provenance=False,
                 )
@@ -339,6 +384,9 @@ def main():
             print("Interrupted BART reconstruction resumed from current inputs.")
         return
 
+    if tag_wave != "wave":
+        # Only Wave reconstructions need the sequence trajectory after setup.
+        _release_sequence_trajectory_cache()
     noise_whitener, noise_diagnostics = _prepare_optional_noise_prewhitening(
         mprage_data_file=mprage_data_file,
         out_folder=out_folder,
@@ -375,6 +423,7 @@ def main():
             espirit_crop=espirit_crop,
             espirit_calib_mode=espirit_calib_mode,
             espirit_cpu_workers=espirit_cpu_workers,
+            refscan_reversed_axes=refscan_reversed_axes,
         )
 
     print(
@@ -436,10 +485,12 @@ def main():
             fit_kx_min=psf_fit_kx_min,
             fit_kx_max=psf_fit_kx_max,
             noise_whitener=noise_whitener,
+            coordinate_signs=calibration_to_imaging_sign,
             return_diagnostics=True,
         )
         resolved_psf_fit_kx_range = psf_processing_diagnostics.get("kx_range")
         print("Generated calibrated PSF")
+        _release_sequence_trajectory_cache()
 
         if save_bart_inputs:
             kspace_calib = _build_bart_calibration_kspace(
@@ -451,6 +502,7 @@ def main():
                 Nacs=nacs,
                 Wcc=Wcc,
                 logical_acs=logical_acs,
+                refscan_reversed_axes=refscan_reversed_axes,
             )
             manifest_path = export_wave_inputs(
                 bart_folder,
@@ -461,9 +513,8 @@ def main():
                 psf_calibration=psf_processing_diagnostics,
                 coil_calibration={
                     **READOUT_OVERSAMPLING_REMOVAL,
-                    "refscan_to_imaging_pe_index_transform": (
-                        REFSCAN_TO_IMAGING_PE_INDEX_TRANSFORM
-                    ),
+                    "refscan_to_imaging_pe_index_transform": refscan_transform,
+                    "sequence_pe_polarity": pe_polarity.provenance(),
                     **(
                         {"bart_ecalib": {"maps": 1, "crop": float(espirit_crop)}}
                         if reconstruction_backend == "bart"
@@ -612,6 +663,7 @@ def main():
                 Nacs=nacs,
                 Wcc=Wcc,
                 logical_acs=logical_acs,
+                refscan_reversed_axes=refscan_reversed_axes,
             )
             manifest_path = export_cartesian_inputs(
                 bart_folder,
@@ -620,9 +672,8 @@ def main():
                 kspace_calib=kspace_calib,
                 coil_calibration={
                     **READOUT_OVERSAMPLING_REMOVAL,
-                    "refscan_to_imaging_pe_index_transform": (
-                        REFSCAN_TO_IMAGING_PE_INDEX_TRANSFORM
-                    ),
+                    "refscan_to_imaging_pe_index_transform": refscan_transform,
+                    "sequence_pe_polarity": pe_polarity.provenance(),
                     "bart_ecalib": {"maps": 1, "crop": float(espirit_crop)},
                     "source_twix": str(Path(mprage_data_file).resolve()),
                     "source_seq": str(Path(mprage_seq_file).resolve()),
@@ -1132,19 +1183,46 @@ def _sanitize_filename_component(value):
 # Integrated refscan ACS / coil-sensitivity handling
 # -----------------------------------------------------------------------------
 
-def _align_refscan_acs_to_imaging_grid(logical_acs):
+def _pe_axis_dims(reversed_axes, lin_dim, par_dim):
+    """Return the array dimensions of the named PE axes.
+
+    Args:
+        reversed_axes: Iterable of PE axis names (``LIN``/``PAR``).
+        lin_dim: Array dimension holding LIN.
+        par_dim: Array dimension holding PAR.
+
+    Returns:
+        Tuple of array dimensions in LIN, PAR order.
+
+    Raises:
+        ValueError: If an axis name is not LIN or PAR.
+    """
+    requested = {str(axis).upper() for axis in reversed_axes}
+    unknown = sorted(requested.difference(PE_AXES))
+    if unknown:
+        raise ValueError(f"Unknown PE axes {unknown}; expected a subset of {PE_AXES}.")
+    return tuple(
+        dim for axis, dim in (("LIN", lin_dim), ("PAR", par_dim)) if axis in requested
+    )
+
+
+def _align_refscan_acs_to_imaging_grid(logical_acs, reversed_axes=PE_AXES):
     """Map centered refscan LIN/PAR samples onto MPRAGE index ordering.
 
     Args:
         logical_acs: Tensor with logical readout, LIN, and PAR as its first
             three dimensions. Additional dimensions, such as coil, are kept.
+        reversed_axes: PE axes whose refscan polarity differs from the
+            imaging polarity (``SequencePEPolarity.reversed_axes``). The
+            default reverses both axes, as the current generator requires.
 
     Returns:
-        A tensor with centered reversals applied to LIN and PAR. Readout and
-        all trailing dimensions are unchanged.
+        A tensor with centered reversals applied to the requested PE axes.
+        Readout, the other PE axis, and all trailing dimensions are unchanged.
 
     Raises:
-        ValueError: If the input does not contain non-empty RO/LIN/PAR axes.
+        ValueError: If the input does not contain non-empty RO/LIN/PAR axes
+            or an axis name is unknown.
     """
 
     aligned = torch.as_tensor(logical_acs)
@@ -1153,10 +1231,13 @@ def _align_refscan_acs_to_imaging_grid(logical_acs):
             "logical_acs must have non-empty RO/LIN/PAR dimensions; "
             f"received {tuple(aligned.shape)}."
         )
+    dims = _pe_axis_dims(reversed_axes, lin_dim=1, par_dim=2)
+    if not dims:
+        return aligned.contiguous()
     return torch.roll(
-        torch.flip(aligned, dims=(1, 2)),
-        shifts=(1, 1),
-        dims=(1, 2),
+        torch.flip(aligned, dims=dims),
+        shifts=(1,) * len(dims),
+        dims=dims,
     ).contiguous()
 
 
@@ -1240,6 +1321,7 @@ def load_or_generate_coil_sens(
     espirit_crop=0.8,
     espirit_calib_mode="3d",
     espirit_cpu_workers=None,
+    refscan_reversed_axes=PE_AXES,
 ):
     """Load or generate coil compression and sensitivity maps.
 
@@ -1258,6 +1340,8 @@ def load_or_generate_coil_sens(
         espirit_crop: ESPIRiT eigenvalue crop threshold.
         espirit_calib_mode: Native 3D or slice-wise 2D calibration mode.
         espirit_cpu_workers: Optional slice-wise CPU worker count.
+        refscan_reversed_axes: PE axes whose refscan indices are reversed
+            to match the MPRAGE index ordering (measured from the sequence).
 
     Returns:
         Tuple of compression matrix, full sensitivity maps, and physical-coil
@@ -1266,7 +1350,9 @@ def load_or_generate_coil_sens(
     ncc = int(ncc)
     if ncc < 0:
         raise ValueError("ncc cannot be negative.")
-    csm_tag = _espirit_cache_tag(file_tag, espirit_calib_mode, ncc)
+    csm_tag = _espirit_cache_tag(
+        file_tag, espirit_calib_mode, ncc, refscan_reversed_axes
+    )
     compression_tag = _coil_compression_cache_tag(file_tag, ncc)
     wcc_file = _npy_output_path(out_folder + 'coil_compression_energy_' + compression_tag)
     csm_file = _npy_output_path(out_folder + 'csm_full_' + csm_tag)
@@ -1320,6 +1406,7 @@ def load_or_generate_coil_sens(
         espirit_crop=espirit_crop,
         espirit_calib_mode=espirit_calib_mode,
         espirit_cpu_workers=espirit_cpu_workers,
+        refscan_reversed_axes=refscan_reversed_axes,
     )
 
 
@@ -1486,6 +1573,7 @@ def generate_coil_sens(
     espirit_crop=0.8,
     espirit_calib_mode="3d",
     espirit_cpu_workers=None,
+    refscan_reversed_axes=PE_AXES,
 ):
     """Generate a requested virtual-coil basis and ESPIRiT sensitivity maps.
 
@@ -1503,6 +1591,8 @@ def generate_coil_sens(
         espirit_crop: ESPIRiT eigenvalue crop threshold.
         espirit_calib_mode: Native 3D or slice-wise 2D calibration mode.
         espirit_cpu_workers: Optional slice-wise CPU worker count.
+        refscan_reversed_axes: PE axes whose refscan indices are reversed
+            to match the MPRAGE index ordering (measured from the sequence).
 
     Returns:
         Tuple of compression matrix, full sensitivity maps, and physical-coil
@@ -1517,7 +1607,9 @@ def generate_coil_sens(
     espirit_calib_mode = str(espirit_calib_mode).strip().lower()
     if espirit_calib_mode not in ("3d", "slice2d"):
         raise ValueError("espirit_calib_mode must be '3d' or 'slice2d'.")
-    csm_tag = _espirit_cache_tag(file_tag, espirit_calib_mode, ncc)
+    csm_tag = _espirit_cache_tag(
+        file_tag, espirit_calib_mode, ncc, refscan_reversed_axes
+    )
     print(f"ESPIRiT calibration mode: {espirit_calib_mode}")
 
     print(f"ESPIRiT crop threshold: {espirit_crop:g}")
@@ -1661,18 +1753,21 @@ def generate_coil_sens(
         where=rss > 1e-8,
     )
 
-    # ESPIRiT maps inherit the refscan image coordinates. Reverse their final
-    # full-grid LIN/PAR axes so they match the MPRAGE k-space index ordering.
-    csm_full_cc_np = np.roll(
-        np.flip(csm_full_cc_np, axis=(2, 3)),
-        shift=(1, 1),
-        axis=(2, 3),
-    ).copy()
-    csm_low_cc_np = np.roll(
-        np.flip(csm_low_cc_np, axis=(2, 3)),
-        shift=(1, 1),
-        axis=(2, 3),
-    ).copy()
+    # ESPIRiT maps inherit the refscan image coordinates. Reverse their
+    # full-grid LIN/PAR axes where the refscan polarity differs from MPRAGE so
+    # they match the MPRAGE k-space index ordering.
+    map_dims = _pe_axis_dims(refscan_reversed_axes, lin_dim=2, par_dim=3)
+    if map_dims:
+        csm_full_cc_np = np.roll(
+            np.flip(csm_full_cc_np, axis=map_dims),
+            shift=(1,) * len(map_dims),
+            axis=map_dims,
+        ).copy()
+        csm_low_cc_np = np.roll(
+            np.flip(csm_low_cc_np, axis=map_dims),
+            shift=(1,) * len(map_dims),
+            axis=map_dims,
+        ).copy()
 
     # Version CSM caches so pre-fix RO processing and PE ordering are not reused.
     compression_tag = _coil_compression_cache_tag(file_tag, ncc)
@@ -1703,8 +1798,29 @@ def _build_bart_calibration_kspace(
     Nacs,
     Wcc,
     logical_acs=None,
+    refscan_reversed_axes=PE_AXES,
 ):
-    """Return compressed integrated ACS on BART's full logical image grid."""
+    """Return compressed integrated ACS on BART's full logical image grid.
+
+    Args:
+        mprage_data_file: Integrated Siemens TWIX input path.
+        Nx: Logical readout matrix size.
+        Ny: Logical LIN matrix size.
+        Nz: Logical PAR matrix size.
+        os_factor: Readout oversampling factor.
+        Nacs: Integrated ACS width.
+        Wcc: Physical-to-virtual coil compression matrix.
+        logical_acs: Optional ACS with readout oversampling already removed.
+        refscan_reversed_axes: PE axes whose refscan indices are reversed to
+            match the MPRAGE index ordering.
+
+    Returns:
+        Complex64 array shaped ``(Nx, Ny, Nz, ncc)`` with the ACS block on
+        the imaging index grid.
+
+    Raises:
+        ValueError: If the compressed ACS shape or ACS size is inconsistent.
+    """
 
     if logical_acs is None:
         kspace_acs = load_ref_set(
@@ -1730,12 +1846,74 @@ def _build_bart_calibration_kspace(
     y0 = (Ny - Nacs) // 2
     z0 = (Nz - Nacs) // 2
     full[:, y0 : y0 + Nacs, z0 : z0 + Nacs, :] = kspace_acs_cc
-    return _align_refscan_acs_to_imaging_grid(full).numpy()
+    return _align_refscan_acs_to_imaging_grid(full, refscan_reversed_axes).numpy()
 
 
 # -----------------------------------------------------------------------------
 # Integrated PSF calibration handling
 # -----------------------------------------------------------------------------
+
+_SEQUENCE_TRAJECTORY_CACHE = {}
+
+
+def _sequence_file_key(fn_seq):
+    """Return a cache key that changes when the sequence file changes."""
+    path = Path(fn_seq).resolve()
+    stat = path.stat()
+    return (str(path), int(stat.st_mtime_ns), int(stat.st_size))
+
+
+def _read_sequence_adc_trajectory(fn_seq):
+    """Read a Pulseq file and its ADC k-space trajectory once per process.
+
+    ``Sequence.calculate_kspace`` dominates the cost of sequence inspection
+    for integrated Wave-MPRAGE files, and several stages need the same ADC
+    trajectory. The most recent file is cached by path, modification time,
+    and size.
+
+    Args:
+        fn_seq: Pulseq sequence path.
+
+    Returns:
+        Tuple ``(seq, ktraj_adc)`` with the loaded ``pypulseq.Sequence`` and
+        its float64 ADC trajectory shaped ``(3, total_adc_samples)``. Callers
+        must not modify either object.
+    """
+    key = _sequence_file_key(fn_seq)
+    cached = _SEQUENCE_TRAJECTORY_CACHE.get(key)
+    if cached is None:
+        seq = pp.Sequence()
+        seq.read(str(fn_seq), remove_duplicates=False)
+        ktraj_adc = np.asarray(seq.calculate_kspace()[0], dtype=np.float64)
+        _SEQUENCE_TRAJECTORY_CACHE.clear()
+        cached = (seq, ktraj_adc)
+        _SEQUENCE_TRAJECTORY_CACHE[key] = cached
+    return cached
+
+
+def _release_sequence_trajectory_cache():
+    """Drop the cached sequence and ADC trajectory (up to ~1 GB for R1 files)."""
+    _SEQUENCE_TRAJECTORY_CACHE.clear()
+    gc.collect()
+
+
+def detect_sequence_pe_polarity(fn_seq):
+    """Measure the LIN/PAR label polarity of the imaging and refscan ADCs.
+
+    Args:
+        fn_seq: Integrated Wave-MPRAGE Pulseq sequence path.
+
+    Returns:
+        ``SequencePEPolarity`` measured from the sequence labels and the ADC
+        k-space trajectory.
+
+    Raises:
+        ValueError: If the sequence lacks REF-labelled calibration ADCs or the
+            label-to-k relation is ambiguous.
+    """
+    seq, ktraj_adc = _read_sequence_adc_trajectory(fn_seq)
+    return read_sequence_pe_polarity(seq, ktraj_adc)
+
 
 def generate_theoretical_wave_trajectory(fn_seq, Nx_os, Nacs_total, slice_orientation='SAG'):
     """Generate full-imaging theoretical wave trajectory from an integrated sequence.
@@ -1743,11 +1921,8 @@ def generate_theoretical_wave_trajectory(fn_seq, Nx_os, Nacs_total, slice_orient
     The final integrated calibration/ACS tail is excluded before reshaping ADC
     trajectory samples into readout lines.
     """
-    seq = pp.Sequence()
-    seq.read(fn_seq, remove_duplicates=False)
+    seq, ktraj_adc = _read_sequence_adc_trajectory(fn_seq)
     defs = seq.definitions
-
-    ktraj_adc, ktraj, t_exc, t_ref, t_adc = seq.calculate_kspace()
     N_total = int(ktraj_adc.shape[1])
     if N_total <= Nacs_total:
         raise ValueError(
@@ -1957,10 +2132,8 @@ def fit_wave_psf_deviation_from_projection(mprage_data_file, mprage_seq_file, ou
             f"received={received}, expected={expected_projection_shapes}."
         )
 
-    seq = pp.Sequence()
-    seq.read(mprage_seq_file, remove_duplicates=False)
+    seq, ktraj_adc = _read_sequence_adc_trajectory(mprage_seq_file)
     defs = seq.definitions
-    ktraj_adc, ktraj, t_exc, t_ref, t_adc = seq.calculate_kspace()
     Nacs_total = int(Nx_os * (Ncalib * 4 + Nacs * Nacs))
     if ktraj_adc.shape[1] < Nacs_total:
         raise ValueError(
@@ -2385,7 +2558,8 @@ def generate_calibrated_psf(mprage_data_file, mprage_seq_file, out_folder, Nx_os
                             yflip=-1, zflip=-1, Ncalib=72, Nacs=32,
                             slice_orientation='SAG', psf_plot=True,
                             coefficient_processing='smooth', fit_kx_min=None, fit_kx_max=None,
-                            noise_whitener=None, return_diagnostics=False):
+                            noise_whitener=None, return_diagnostics=False,
+                            coordinate_signs=CALIBRATION_TO_IMAGING_PE_COORDINATE_SIGN):
     """Generate a calibrated Wave PSF from the integrated calibration module.
 
     Args:
@@ -2409,6 +2583,8 @@ def generate_calibrated_psf(mprage_data_file, mprage_seq_file, out_folder, Nx_os
         noise_whitener: Optional physical-coil prewhitening matrix used by the
             projection-deviation calibration.
         return_diagnostics: Append coefficient-processing diagnostics.
+        coordinate_signs: LIN/PAR calibration-to-imaging coordinate signs
+            (``SequencePEPolarity.calibration_to_imaging_sign``).
 
     Returns:
         Calibrated and theoretical PSF tensors, optionally followed by the
@@ -2514,9 +2690,10 @@ def generate_calibrated_psf(mprage_data_file, mprage_seq_file, out_folder, Nx_os
         c_fit=c_fit,
         yflip=yflip,
         zflip=zflip,
+        coordinate_signs=coordinate_signs,
     )
     processing_diagnostics["psf_composition"] = (
-        _current_psf_composition_provenance()
+        _current_psf_composition_provenance(coordinate_signs)
     )
     if return_diagnostics:
         return psf_calib, psf_theory, processing_diagnostics
@@ -2806,9 +2983,13 @@ def _parse_cli_args():
         ),
     )
     parser.add_argument("--yflip", type=int, default=None,
-                        help="Sign convention for y wave PSF calibration. Default: -1.")
+                        help=("Sign convention for y (LIN) wave PSF calibration. "
+                              "Default: measured from the sequence LIN label "
+                              "polarity of the refscan readouts."))
     parser.add_argument("--zflip", type=int, default=None,
-                        help="Sign convention for z wave PSF calibration. Default: -1.")
+                        help=("Sign convention for z (PAR) wave PSF calibration. "
+                              "Default: measured from the sequence PAR label "
+                              "polarity of the refscan readouts."))
     nifti_group = parser.add_mutually_exclusive_group()
     nifti_group.add_argument(
         "--save-nifti",
@@ -3006,18 +3187,50 @@ def _ncc_cache_label(ncc):
     return "all" if int(ncc) == 0 else str(int(ncc))
 
 
-def _espirit_cache_tag(file_tag, mode, ncc=12):
-    """Return a mode-, virtual-coil-, RO-, and PE-specific CSM cache tag."""
+def _pe_alignment_cache_label(reversed_axes):
+    """Return the CSM cache label of a refscan-to-imaging PE alignment.
+
+    Args:
+        reversed_axes: PE axes whose refscan indices are reversed.
+
+    Returns:
+        ``pealign`` for both axes (the established label of the current
+        generator), ``pekeep`` for none, or ``pealignlin``/``pealignpar``.
+    """
+    dims = _pe_axis_dims(reversed_axes, lin_dim=0, par_dim=1)
+    if dims == (0, 1):
+        return "pealign"
+    if not dims:
+        return "pekeep"
+    return "pealignlin" if dims == (0,) else "pealignpar"
+
+
+def _espirit_cache_tag(file_tag, mode, ncc=12, refscan_reversed_axes=PE_AXES):
+    """Return a mode-, virtual-coil-, RO-, and PE-specific CSM cache tag.
+
+    Args:
+        file_tag: User-provided output suffix.
+        mode: ESPIRiT calibration mode, ``3d`` or ``slice2d``.
+        ncc: Number of virtual coils retained.
+        refscan_reversed_axes: PE axes whose refscan indices are reversed.
+
+    Returns:
+        Cache tag string.
+
+    Raises:
+        ValueError: If the calibration mode is unknown.
+    """
     mode = str(mode).strip().lower()
     file_tag = str(file_tag)
+    alignment = _pe_alignment_cache_label(refscan_reversed_axes)
     if mode == "3d":
-        prefix = f"ncc{_ncc_cache_label(ncc)}_pealign_roimgcrop"
+        prefix = f"ncc{_ncc_cache_label(ncc)}_{alignment}_roimgcrop"
         return prefix if file_tag == "" else prefix + "_" + file_tag
     if mode == "slice2d":
         # The SAG support guard, RO crop, and PE alignment affect CSM identity.
         prefix = (
             f"ncc{_ncc_cache_label(ncc)}_"
-            "slice2d_sagmask_pealign_roimgcrop"
+            f"slice2d_sagmask_{alignment}_roimgcrop"
         )
         return prefix if file_tag == "" else prefix + "_" + file_tag
     raise ValueError("ESPIRiT calibration mode must be '3d' or 'slice2d'.")
@@ -3344,6 +3557,9 @@ def _collect_runtime_config():
         Nacs=mode_nacs,
         slice_orientation=mode_orientation,
     )
+    # Generator versions differ in how the LIN/PAR labels of the calibration
+    # readouts map to physical k-space; measure it instead of assuming it.
+    pe_polarity_value = detect_sequence_pe_polarity(mprage_seq_value)
     reconstruction_backend_value = str(cli.reconstruction_backend).strip().lower()
     resume_value = bool(cli.resume)
     prewhiten_value = bool(cli.prewhiten)
@@ -3421,8 +3637,20 @@ def _collect_runtime_config():
             "or auto, or select --espirit-calib-mode 3d."
         )
 
-    yflip_value = _get_optional_int("yflip", cli.yflip, default=-1, allowed_values=(-1, 1))
-    zflip_value = _get_optional_int("zflip", cli.zflip, default=-1, allowed_values=(-1, 1))
+    measured_yflip, measured_zflip = pe_polarity_value.calibration_wave_sign
+    yflip_value = _get_optional_int(
+        "yflip", cli.yflip, default=measured_yflip, allowed_values=(-1, 1)
+    )
+    zflip_value = _get_optional_int(
+        "zflip", cli.zflip, default=measured_zflip, allowed_values=(-1, 1)
+    )
+    if (yflip_value, zflip_value) != (measured_yflip, measured_zflip):
+        print(
+            "WARNING: yflip/zflip "
+            f"{yflip_value}/{zflip_value} differ from the values "
+            f"{measured_yflip}/{measured_zflip} implied by the sequence PE "
+            "polarity; the projection fit must then absorb the difference."
+        )
 
     save_nifti_phase_value = bool(cli.save_nifti_phase or globals().get("save_nifti_phase", False))
     save_nifti_value = bool(cli.save_nifti or save_nifti_phase_value)
@@ -3548,6 +3776,18 @@ def _collect_runtime_config():
                 "  BART solver:      GPU Cartesian PICS "
                 f"(-l1, regularization={regularization}, --fista -i 300 -g -S)"
             )
+    print(
+        "  Sequence PE polarity (d k / d label, LIN/PAR): "
+        f"imaging {pe_polarity_value.imaging[0]:+d}/{pe_polarity_value.imaging[1]:+d}, "
+        f"refscan {pe_polarity_value.refscan[0]:+d}/{pe_polarity_value.refscan[1]:+d}"
+    )
+    reversed_text = ", ".join(pe_polarity_value.reversed_axes) or "none"
+    print(f"  Refscan PE reversal: {reversed_text}")
+    print(
+        "  PSF calibration-to-imaging sign (LIN/PAR): "
+        f"{pe_polarity_value.calibration_to_imaging_sign[0]:+d}/"
+        f"{pe_polarity_value.calibration_to_imaging_sign[1]:+d}"
+    )
     print(f"  yflip/zflip:       {yflip_value}/{zflip_value}")
     print(f"  save_nifti:        {save_nifti_value}")
     print(f"  save_bart_inputs:  {save_bart_inputs_value}")
@@ -3578,6 +3818,7 @@ def _collect_runtime_config():
         "espirit_crop": espirit_crop_value,
         "espirit_calib_mode": espirit_calib_mode_value,
         "espirit_cpu_workers": espirit_cpu_workers_value,
+        "pe_polarity": pe_polarity_value,
         "yflip": yflip_value,
         "zflip": zflip_value,
         "save_nifti": save_nifti_value,

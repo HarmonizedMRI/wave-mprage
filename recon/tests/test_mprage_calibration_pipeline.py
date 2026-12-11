@@ -17,6 +17,15 @@ os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
 
 from recon import recon_wave_mprage_from_twix_integrated_nifti as reconstruction
 
+# Use the class object the reconstruction module imported.
+SequencePEPolarity = reconstruction.SequencePEPolarity
+
+# Label polarities measured from the two generator versions: the current
+# public generator reverses the refscan labels relative to MPRAGE, whereas the
+# July 2026 generator used one polarity for both.
+CURRENT_GENERATOR_POLARITY = SequencePEPolarity(imaging=(-1, -1), refscan=(1, 1))
+JULY_2026_GENERATOR_POLARITY = SequencePEPolarity(imaging=(-1, -1), refscan=(-1, -1))
+
 
 def _centered_fft(array: np.ndarray) -> np.ndarray:
     """Return the centered orthonormal FFT along readout axis zero."""
@@ -116,11 +125,62 @@ class MprageCalibrationPipelineTests(unittest.TestCase):
                 reconstruction.pp, "Sequence", return_value=mode_sequence
             ), mock.patch.object(
                 reconstruction, "_resolve_mprage_wave_mode", return_value="nowave"
+            ), mock.patch.object(
+                reconstruction,
+                "detect_sequence_pe_polarity",
+                return_value=CURRENT_GENERATOR_POLARITY,
             ):
                 runtime = reconstruction._collect_runtime_config()
 
             self.assertEqual(runtime["tag_wave"], "nowave")
             self.assertEqual(runtime["wavelet_regularization"], 0.002)
+
+    def test_runtime_derives_psf_signs_from_sequence_pe_polarity(self) -> None:
+        """Default yflip/zflip should follow the measured refscan polarity."""
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            twix = root / "input.dat"
+            sequence = root / "input.seq"
+            twix.touch()
+            sequence.touch()
+            base = [
+                "recon",
+                "--twix",
+                str(twix),
+                "--seq",
+                str(sequence),
+                "--out",
+                str(root / "out"),
+                "--wave-mode",
+                "wave",
+            ]
+            mode_sequence = mock.Mock()
+            mode_sequence.definitions = {}
+            cases = (
+                (CURRENT_GENERATOR_POLARITY, [], (1, 1)),
+                (JULY_2026_GENERATOR_POLARITY, [], (-1, -1)),
+                (
+                    JULY_2026_GENERATOR_POLARITY,
+                    ["--yflip", "1", "--zflip", "-1"],
+                    (1, -1),
+                ),
+            )
+            for polarity, extra, expected in cases:
+                with self.subTest(polarity=polarity, extra=extra), mock.patch.object(
+                    sys, "argv", base + extra
+                ), mock.patch.object(
+                    reconstruction.pp, "Sequence", return_value=mode_sequence
+                ), mock.patch.object(
+                    reconstruction, "_resolve_mprage_wave_mode", return_value="wave"
+                ), mock.patch.object(
+                    reconstruction,
+                    "detect_sequence_pe_polarity",
+                    return_value=polarity,
+                ):
+                    runtime = reconstruction._collect_runtime_config()
+                self.assertEqual((runtime["yflip"], runtime["zflip"]), expected)
+                self.assertIs(runtime["pe_polarity"], polarity)
 
     def test_virtual_coil_count_accepts_all_supported_cli_names(self) -> None:
         """Canonical and compatibility names should configure the same value."""
@@ -443,6 +503,27 @@ class MprageCalibrationPipelineTests(unittest.TestCase):
             "ncc16_slice2d_sagmask_pealign_roimgcrop_case",
         )
 
+    def test_cache_tags_encode_measured_refscan_alignment(self) -> None:
+        """Maps made with different PE alignments must not share a cache."""
+
+        cases = (
+            (("LIN", "PAR"), "ncc12_pealign_roimgcrop"),
+            ((), "ncc12_pekeep_roimgcrop"),
+            (("LIN",), "ncc12_pealignlin_roimgcrop"),
+            (("PAR",), "ncc12_pealignpar_roimgcrop"),
+        )
+        for axes, expected in cases:
+            with self.subTest(axes=axes):
+                self.assertEqual(
+                    reconstruction._espirit_cache_tag("", "3d", 12, axes), expected
+                )
+        self.assertEqual(
+            reconstruction._espirit_cache_tag(
+                "case", "slice2d", 12, JULY_2026_GENERATOR_POLARITY.reversed_axes
+            ),
+            "ncc12_slice2d_sagmask_pekeep_roimgcrop_case",
+        )
+
     def test_refscan_alignment_is_centered_lin_par_reversal(self) -> None:
         """Refscan alignment should reverse PE axes without shifting k-space zero."""
 
@@ -453,6 +534,82 @@ class MprageCalibrationPipelineTests(unittest.TestCase):
         expected = expected[:, :, torch.tensor([0, 5, 4, 3, 2, 1])]
         torch.testing.assert_close(actual, expected)
         torch.testing.assert_close(actual[:, 0, 0], source[:, 0, 0])
+        torch.testing.assert_close(
+            reconstruction._align_refscan_acs_to_imaging_grid(
+                source, CURRENT_GENERATOR_POLARITY.reversed_axes
+            ),
+            expected,
+        )
+
+    def test_refscan_alignment_follows_measured_axes(self) -> None:
+        """Only PE axes with differing polarity should be reversed."""
+
+        source = torch.arange(2 * 4 * 6 * 2).reshape(2, 4, 6, 2)
+        lin_order = torch.tensor([0, 3, 2, 1])
+        par_order = torch.tensor([0, 5, 4, 3, 2, 1])
+
+        torch.testing.assert_close(
+            reconstruction._align_refscan_acs_to_imaging_grid(
+                source, JULY_2026_GENERATOR_POLARITY.reversed_axes
+            ),
+            source,
+        )
+        torch.testing.assert_close(
+            reconstruction._align_refscan_acs_to_imaging_grid(source, ("LIN",)),
+            source[:, lin_order],
+        )
+        torch.testing.assert_close(
+            reconstruction._align_refscan_acs_to_imaging_grid(source, ("PAR",)),
+            source[:, :, par_order],
+        )
+        with self.assertRaises(ValueError):
+            reconstruction._align_refscan_acs_to_imaging_grid(source, ("RO",))
+
+    def test_provenance_records_measured_pe_conventions(self) -> None:
+        """Resume identities should carry the measured conventions."""
+
+        current = CURRENT_GENERATOR_POLARITY
+        july = JULY_2026_GENERATOR_POLARITY
+        # The current generator keeps the established identities, so outputs
+        # written before PE polarity was measured remain resumable.
+        self.assertEqual(
+            reconstruction._current_psf_composition_provenance(
+                current.calibration_to_imaging_sign
+            ),
+            reconstruction._current_psf_composition_provenance(),
+        )
+        self.assertEqual(
+            current.refscan_to_imaging_index_transform(),
+            {
+                "version": 1,
+                "method": "centered-reverse",
+                "axes": ["LIN", "PAR"],
+                "roll_after_flip": 1,
+            },
+        )
+        self.assertEqual(
+            reconstruction._bart_coil_calibration_provenance(
+                0.8,
+                12,
+                refscan_transform=current.refscan_to_imaging_index_transform(),
+            ),
+            reconstruction._bart_coil_calibration_provenance(0.8, 12),
+        )
+        # July 2026 sequences get distinct identities.
+        self.assertEqual(
+            reconstruction._current_psf_composition_provenance(
+                july.calibration_to_imaging_sign
+            )["calibration_to_imaging_pe_coordinate_sign"],
+            {"LIN": 1, "PAR": 1},
+        )
+        self.assertEqual(
+            reconstruction._bart_coil_calibration_provenance(
+                0.8,
+                12,
+                refscan_transform=july.refscan_to_imaging_index_transform(),
+            )["refscan_to_imaging_pe_index_transform"],
+            {"version": 1, "method": "identity", "axes": []},
+        )
 
     def test_psf_composition_maps_refscan_slopes_to_imaging_polarity(self) -> None:
         """Theory and fitted slopes should reverse with the refscan PE coordinates."""

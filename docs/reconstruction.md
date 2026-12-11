@@ -74,6 +74,41 @@ The supported imaging configurations are:
 
 When the user explicitly selects `wave` or `nowave`, the script verifies that the requested mode agrees with the detected trajectory. A mismatch raises an error rather than running the wrong forward model.
 
+## Phase-encode label polarity
+
+The LIN and PAR labels of the `.seq` file become the TWIX MDH counters. Whether
+a counter increases or decreases with the physical phase-encode k-space
+position depends on the generator version. The MPRAGE imaging readouts of every
+version decrease. The FLASH calibration (`REF`) readouts increase in sequences
+exported with generator commit `e0231e5` (2026-10-07) or later, and decrease in
+sequences exported before it.
+
+The reconstruction measures both polarities from the sequence labels and the
+ADC k-space trajectory and derives three conventions from them:
+
+| Quantity (LIN and PAR) | Sequences from `e0231e5` on | Earlier sequences |
+|---|---|---|
+| Imaging label polarity | -1 | -1 |
+| Refscan label polarity | +1 | -1 |
+| Default `--yflip`/`--zflip` (refscan polarity) | +1 | -1 |
+| PSF calibration-to-imaging coordinate sign (product) | -1 | +1 |
+| Refscan ACS index transform | centered reversal | identity |
+
+Each PE axis is measured separately, so a reversal is applied only to an axis
+whose two polarities differ. The startup summary prints the measured values,
+and the BART manifest records them under `coil_calibration.sequence_pe_polarity`.
+Explicit `--yflip`/`--zflip` values still take precedence; the reconstruction
+prints a warning when they differ from the measured values. Reconstruction
+stops with an error when a sequence has no `REF`-labelled calibration readouts
+or when its label-to-k relation is not linear.
+
+Earlier releases of this reconstruction assumed the conventions of the
+current generator for the refscan and PSF composition, but defaulted to
+`--yflip -1 --zflip -1`. Sequences exported before `e0231e5` therefore failed
+to reconstruct. For current sequences, the projection fit had to absorb twice
+the nominal Wave phase unless `--yflip 1 --zflip 1` was passed. Both cases now
+use the measured values.
+
 ## Compatibility aliases
 
 The concise direct-path arguments are preferred, but the earlier MPRAGE-specific names remain accepted:
@@ -97,7 +132,8 @@ The old `--data-folder` argument is not part of the direct-path interface. Suppl
 ## Pipeline
 
 1. Read geometry and acceleration definitions from the `.seq` file.
-2. Inspect the MPRAGE imaging trajectory and resolve the requested wave mode.
+2. Inspect the MPRAGE imaging trajectory, resolve the requested wave mode, and
+   measure the LIN/PAR label polarity of the imaging and refscan readouts.
 3. Load MPRAGE k-space from the TWIX `image` container.
 4. Load the integrated ACS block from the final `refscan` SET.
 5. Estimate a 32-to-12 coil-compression matrix on CPU.
@@ -225,16 +261,18 @@ For wave reconstruction, the projection calibration first estimates the readout-
 --psf-coefficient-processing sine-line
 ```
 
-After `yflip` and `zflip` select the empirical calibration-trajectory signs,
-the fitted projection planes and the imaging trajectory already use the same
-matched-MPRAGE LIN/PAR array convention. PSF composition therefore applies no
-additional PE-coordinate reversal: the theoretical spatial phase and fitted
-`a`/`b` slopes retain their signs, as does the coordinate-independent `c`
-phase. BART's forward Wave operator multiplies this imaging-grid PSF directly;
-the conjugate is used only by the adjoint operator. The manifest records this
-versioned composition identity so resume rejects outputs made with a recorded,
-incompatible PSF polarity while retaining compatibility with older manifests
-that predate this provenance field.
+`yflip` and `zflip` set the sign of the nominal Wave phase in the projection
+calibration; by default they equal the measured refscan label polarity (see
+[Phase-encode label polarity](#phase-encode-label-polarity)). The fitted
+projection planes are expressed in refscan array coordinates. PSF composition
+maps them, together with the theoretical spatial phase, onto the MPRAGE array
+coordinates with the measured calibration-to-imaging sign of each PE axis. The
+coordinate-independent `c` phase keeps its sign. BART's forward Wave operator
+multiplies this imaging-grid PSF directly; the conjugate is used only by the
+adjoint operator. The manifest records this versioned composition identity,
+including the coordinate signs. Resume therefore rejects outputs made with a
+different PSF polarity while retaining compatibility with older manifests that
+predate this provenance field.
 
 ### `smooth`
 
@@ -539,7 +577,7 @@ compression: coil_compression_energy_ncc12_roimgcrop_test01.npy
 slice2d CSM: csm_full_ncc12_slice2d_sagmask_pealign_roimgcrop_test01.npy
 ```
 
-The `roimgcrop` identity prevents corrected runs from silently reusing legacy stride-derived PCA or CSM caches. The mode-specific names also prevent a `slice2d` run from silently reusing a 3D CSM, or vice versa. The coil-compression matrix remains shared between ESPIRiT modes because calibration mode does not change coil compression. Use cached files only when the TWIX measurement, acquisition geometry, coil configuration, ACS data, compression settings, reconstruction dimensions, ESPIRiT mode, and intended crop setting match. A different `--espirit-crop` value is not applied to a reused map.
+The `pealign` part names the refscan PE alignment of a current-generator sequence. Sequences exported before generator commit `e0231e5` use `pekeep` instead (no refscan reversal), so maps made under one alignment are never reused under the other. The `roimgcrop` identity prevents corrected runs from silently reusing legacy stride-derived PCA or CSM caches. The mode-specific names also prevent a `slice2d` run from silently reusing a 3D CSM, or vice versa. The coil-compression matrix remains shared between ESPIRiT modes because calibration mode does not change coil compression. Use cached files only when the TWIX measurement, acquisition geometry, coil configuration, ACS data, compression settings, reconstruction dimensions, ESPIRiT mode, and intended crop setting match. A different `--espirit-crop` value is not applied to a reused map.
 
 The supported option name is `--reuse-coil-calib`.
 
