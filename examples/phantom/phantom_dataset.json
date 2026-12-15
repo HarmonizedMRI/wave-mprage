@@ -1,27 +1,27 @@
 {
   "schema_version": 1,
   "name": "wave-mprage-phantom",
-  "description": "3D Wave-MPRAGE phantom scan with the integrated FLASH wave calibration: one Siemens TWIX file and the matching Pulseq sequence.",
-  "status": "pending",
-  "download_url": null,
+  "description": "3D Wave-MPRAGE phantom scan (1 mm isotropic, sagittal, Ry = 3) with the integrated FLASH wave calibration, acquired on a 3T Siemens MAGNETOM Cima.X: one Siemens TWIX file and the matching Pulseq sequence.",
+  "status": "published",
+  "download_url": "https://www.dropbox.com/scl/fi/moemad0y6ygzbuksd24e6/wave-mprage-phantom-v1.zip?rlkey=eljdohz5e8ab6f61ia2bd2oog&st=p6ieqlwv&dl=0",
   "archive_filename": "wave-mprage-phantom-v1.zip",
-  "archive_size_bytes": null,
-  "archive_sha256": null,
-  "license": null,
+  "archive_size_bytes": 3355038728,
+  "archive_sha256": "f273cf8ba1a311874c2cc686dc76a61defe14345982d01fb86623876f2226c9a",
+  "license": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
   "files": [
     {
       "role": "twix",
       "path": "meas_wave_mprage_phantom.dat",
-      "size_bytes": null,
-      "sha256": null,
+      "size_bytes": 4685011968,
+      "sha256": "9863377e6228d7f0db4e20be7a495c892d668d79684a7835d6a6e5291a73aecb",
       "description": "Integrated Siemens TWIX measurement, de-identified: MPRAGE k-space in the image container, the appended FLASH calibration in refscan SETs 0-4 (four PSF projection sets and the ACS) and the embedded noise scan."
     },
     {
       "role": "seq",
       "path": "wave_mprage_phantom.seq",
-      "size_bytes": null,
-      "sha256": null,
-      "description": "The exact integrated Pulseq file (MPRAGE plus FLASH calibration) that acquired the TWIX file, exported by seq/mprage_3d_wave_with_flash_calibration.m."
+      "size_bytes": 4767992,
+      "sha256": "e6386e621f2bd4f29823e156bbb95ffaf25a2c7a78bcef4f24c3dc9b7a0f0d04",
+      "description": "The exact integrated Pulseq file (MPRAGE plus FLASH calibration) that acquired the TWIX file: a July 2026 export (Pulseq v1.5.1, Prisma system limits) of an earlier version of seq/mprage_3d_wave_with_flash_calibration.m. Its calibration labels have the opposite phase-encode polarity of the current generator; the reconstruction measures the polarity from the file."
     }
   ],
   "reconstruction": {
@@ -78,15 +78,16 @@
       "nvidia_gpu": true
     },
     "resources": {
-      "runtime_minutes": null,
-      "peak_gpu_memory_gib": null,
-      "peak_ram_gib": null,
-      "output_disk_gib": null
+      "runtime_minutes": 5.7,
+      "peak_gpu_memory_gib": 13.4,
+      "peak_ram_gib": 18.0,
+      "output_disk_gib": 7.3
     },
     "notes": [
       "Default path: BART ecalib, then GPU wavelet/FISTA (bart wave -w -f -g for Wave data, bart pics -g for no-wave data); --wave-mode auto selects the forward model from the sequence.",
       "GPU memory grows with the matrix and the number of virtual coils (default 12). For reference, a 1 mm whole-head Wave-MPRAGE with 24 virtual coils peaked at about 23 GB in bart wave.",
-      "Magnitude NIfTI files are written below <output>/nifti/. A rerun with the same output folder reuses complete BART results; append -- --no-resume to recompute."
+      "Magnitude NIfTI files are written below <output>/nifti/. A rerun with the same output folder reuses complete BART results; append -- --no-resume to recompute.",
+      "Resources measured with run_phantom_demo.py on the published files (2026-12-11): one NVIDIA RTX 6000 Ada (48 GB), BART 1.0 with CUDA, default settings; the runtime includes the SHA-256 check of the data, and the GPU memory is the increase over the idle device."
     ]
   }
 }

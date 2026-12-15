@@ -328,9 +328,8 @@ uv run python examples/phantom/run_phantom_demo.py --dry-run   # checks and comm
 uv run python examples/phantom/run_phantom_demo.py
 ```
 
-**Status:** the phantom dataset is not published yet. Its download link will
-be added to `examples/phantom/phantom_dataset.json`; until then the scripts
-report that the data are not available.
+The data are a 3.1 GiB archive hosted on Dropbox and licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Documentation
 
