@@ -39,8 +39,8 @@ From the repository root, inside the reconstruction environment of the main
 README:
 
 ```bash
-uv run python examples/phantom/run_phantom_demo.py --dry-run   # checks and command only
-uv run python examples/phantom/run_phantom_demo.py             # download prompt, then run prompt
+python examples/phantom/run_phantom_demo.py --dry-run   # checks and command only
+python examples/phantom/run_phantom_demo.py             # download prompt, then run prompt
 ```
 
 The demo
@@ -109,69 +109,10 @@ whole-head Wave-MPRAGE with 24 virtual coils peaked at about 23 GB in
 From the repository root (no network access needed):
 
 ```bash
-uv run --with pytest python -m pytest examples/phantom/tests -q
-uv run python -m unittest discover -s examples/phantom/tests   # without pytest
+python -m unittest discover -s examples/phantom/tests
+python -m pytest examples/phantom/tests -q   # if pytest is installed
 ```
 
 The command-line test of `run_phantom_demo.py` parses the demo command with
 the reconstruction's own argument parser and is skipped when the
 reconstruction dependencies are not installed.
-
-## Release checklist (maintainer)
-
-1. **Acquire.** Scan the phantom with the integrated sequence of
-   `seq/mprage_3d_wave_with_flash_calibration.m`: both Wave axes on (or both
-   off for a no-Wave example), the integrated FLASH calibration appended, and
-   an FOV that covers the whole phantom. Keep the exact `.seq` file that was
-   run and the single TWIX file that holds the image data, the calibration
-   and the noise scan.
-2. **Collect.** Copy the TWIX and `.seq` files into a new, empty release
-   folder. The folder must contain only the files to publish: no hidden
-   files, no symbolic links. Neutral names such as
-   `meas_wave_mprage_phantom.dat` are fine; the reconstruction does not check
-   the file names.
-3. **De-identify the TWIX headers** before anything is uploaded. A
-   multi-measurement TWIX file has a header for every measurement, and the
-   same values can appear in several header sections. Remove or overwrite
-   with neutral values:
-   - patient name, patient ID, birth date, sex, age, weight and height;
-   - study, series and acquisition dates and times, including the dates and
-     scanner serial numbers that are embedded in UIDs such as the frame of
-     reference;
-   - institution name and address, station name, operator and physician
-     names;
-   - device serial number.
-
-   Keep the fields that the reconstruction reads: the geometry (`MeasYaps`
-   slice array and FOV), the receive-coil selection and the noise scan. Use a
-   TWIX anonymizer that overwrites values in place without changing the
-   header length.
-4. **Verify the de-identification.** Search the de-identified file for every
-   original value, for example
-   `grep -a -c -e "<patient name>" -e "<patient ID>" -e "<scan date as YYYYMMDD>" -e "<serial number>" meas_wave_mprage_phantom.dat`;
-   every count must be 0. Also check the `[DEFINITIONS]` of the `.seq` file
-   for local paths or user names.
-5. **Choose the data license** and enter it as `license` in
-   `phantom_dataset.json`.
-6. **Build the archive and fill the manifest:**
-
-   ```bash
-   python examples/phantom/prepare_phantom_release.py RELEASE_FOLDER --archive-dir ARCHIVE_FOLDER
-   ```
-
-   It writes a deterministic zip archive, fills the archive name, size,
-   SHA-256 and the file list with roles into the manifest, and leaves
-   `download_url` unchanged. If a pattern matches several files, assign the
-   role explicitly, for example `--role twix=meas_wave_mprage_phantom.dat`.
-7. **Test the release files.** Reconstruct the de-identified files with
-   `uv run python examples/phantom/run_phantom_demo.py --data-dir RELEASE_FOLDER --output-dir TEST_OUTPUT`
-   and check the images. Record runtime, peak GPU memory, peak RAM and the
-   output size under `reconstruction.resources` in the manifest.
-8. **Upload and link.** Upload the archive to Dropbox, create a share link
-   that anyone with the link can view, paste it into `download_url` and set
-   `status` to `"published"`. Both `/s/` and `/scl/fi/` links work; the
-   downloader adds `dl=1` and keeps `rlkey` and `st`.
-9. **Test the download** into an empty folder:
-   `python examples/phantom/download_phantom_data.py --data-dir EMPTY_FOLDER --yes`.
-10. **Publish.** Remove the status notes from this README and from the main
-    README, and commit the manifest.

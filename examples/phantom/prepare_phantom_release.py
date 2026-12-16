@@ -324,7 +324,7 @@ def main(argv=None):
         print("Warning: download_url still holds the previous link; replace it after uploading this archive.")
     print(f"""
 Next steps:
-  1. Confirm that the TWIX headers are de-identified (release checklist in {args.manifest.parent / 'README.md'}).
+  1. Confirm that the TWIX headers are de-identified and that the .seq [DEFINITIONS] hold no local paths or user names.
   2. Upload {archive_name} to Dropbox.
   3. Create a share link that anyone with the link can view, and copy it.
   4. Paste the link into "download_url" in {args.manifest} and set "status" to "published".

@@ -6,10 +6,10 @@
 recon/recon_wave_mprage_from_twix_integrated_nifti.py
 ```
 
-Run it from the repository root so that the relative `recon/utils/` imports are resolved consistently:
+Run it from the repository root, with the reconstruction environment active, so that the relative `recon/utils/` imports are resolved consistently:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py --help
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py --help
 ```
 
 ## Inputs
@@ -298,7 +298,7 @@ Neither variant changes the default processing mode: users must explicitly selec
 Use this option when a sine-plus-linear coefficient model is scientifically appropriate, including when the direct coefficient estimates become noisy, discontinuous, or contaminated over part of the readout. When both range arguments are omitted, the reconstruction automatically selects one interval shared by `a`, `b`, and `c` from the coefficient stability and common sin/cos projection-fit quality:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -324,7 +324,7 @@ The selected interval follows the half-open Python convention `[kx_min, kx_max)`
 Example:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -473,14 +473,14 @@ Device selection applies directly to the native `3d` backend. The `slice2d` back
 
 For acquisitions with more than 32 receive channels, consider CPU calibration when CPU memory and runtime are more suitable than the available GPU resources, or when GPU ESPIRiT is unstable. The ESPIRiT input is coil-compressed, but high-channel-count acquisitions still increase TWIX loading and coil-compression preparation demands.
 
-CuPy is therefore optional for CPU reconstruction. Install the `gpu` dependency group only on a CUDA 12 system where GPU-assisted native 3D ESPIRiT is desired.
+CuPy is therefore optional for CPU reconstruction. Install the `gpu` dependency group only on a host whose NVIDIA driver supports CUDA 13 (NVIDIA driver 580 or newer) where GPU-assisted native 3D ESPIRiT is desired.
 
 ## Examples
 
 ### Automatic wave-mode and ESPIRiT device selection
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -492,7 +492,7 @@ uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
 ### Explicit wave reconstruction on CPU
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -505,7 +505,7 @@ uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
 Let the implementation select the available physical-core count automatically:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -518,7 +518,7 @@ uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
 Limit the run to a selected number of CPU workers:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -532,7 +532,7 @@ uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
 ### Explicit no-wave reconstruction
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_nowave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_nowave.seq \
   --out /path/to/output \
@@ -542,7 +542,7 @@ uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
 ### Require GPU 1
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/meas_integrated_wave_mprage.dat \
   --seq /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out /path/to/output \
@@ -554,7 +554,7 @@ uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
 ### Compatibility aliases
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --mprage-data-file /path/to/data/meas_integrated_wave_mprage.dat \
   --mprage-seq-file /path/to/data/mprage_3d_flashcalib_wave.seq \
   --out-folder /path/to/output \

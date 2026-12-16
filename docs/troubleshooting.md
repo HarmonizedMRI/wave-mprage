@@ -13,7 +13,7 @@ The reconstruction now uses a strict direct-path command-line interface. The fol
 For example:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/scan.dat \
   --seq /path/to/data/scan.seq \
   --out /path/to/output \
@@ -65,7 +65,7 @@ Sine-only and cosine-only MPRAGE imaging trajectories are rejected because the r
 Inspect the saved `a(kx)`, `b(kx)`, `c(kx)`, `psf_real`, and `psf_theory` diagnostics. The reconstruction continues to use `smooth` by default. To opt into automatic sine-plus-line processing, omit both manual bounds:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/scan.dat \
   --seq /path/to/data/scan.seq \
   --out /path/to/output \
@@ -128,10 +128,6 @@ Then run:
 python -m pip install --group recon
 ```
 
-## `uv sync --locked` reports an outdated lockfile
-
-Make sure `pyproject.toml` and `uv.lock` came from the same repository revision. To intentionally update dependencies, run `uv lock` and review the resulting lockfile change before committing it.
-
 ## CuPy is not installed
 
 This is valid for a CPU installation. Use:
@@ -146,7 +142,7 @@ or:
 --espirit-device cpu
 ```
 
-Do not install the `gpu` dependency group unless the machine has a compatible NVIDIA driver and CUDA 12 environment.
+Do not install the `gpu` dependency group unless the machine has an NVIDIA driver that supports CUDA 13 (NVIDIA driver 580 or newer).
 
 ## ESPIRiT automatic device selection falls back to CPU
 
@@ -176,10 +172,10 @@ for i in range(cp.cuda.runtime.getDeviceCount()):
 PY
 ```
 
-Use the CUDA 12 dependency group only when the installed driver supports it:
+Install the CUDA 13 dependency group only when the installed driver supports CUDA 13 (NVIDIA driver 580 or newer):
 
 ```bash
-uv sync --locked --group gpu
+python -m pip install --group gpu
 ```
 
 ## CPU ESPIRiT is slow
@@ -189,7 +185,7 @@ The default `--espirit-calib-mode 3d` performs one joint 3D SigPy calibration. O
 When native 3D CPU ESPIRiT is the bottleneck, try the optional CPU-parallel backend:
 
 ```bash
-uv run python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
+python recon/recon_wave_mprage_from_twix_integrated_nifti.py \
   --twix /path/to/data/scan.dat \
   --seq /path/to/data/scan.seq \
   --out /path/to/output \
@@ -472,7 +468,7 @@ rather than crop alone.
 
 ## CUDA, CuPy, and driver mismatch
 
-Typical symptoms include CUDA library-load errors, driver-version errors, or CuPy initialization failures. `uv.lock` controls Python packages but cannot install or lock the host NVIDIA driver. Confirm the driver on the execution machine and avoid installing multiple CuPy variants in the same environment.
+Typical symptoms include CUDA library-load errors, driver-version errors, or CuPy initialization failures. `pip` installs the Python packages but not the host NVIDIA driver. Confirm the driver on the execution machine and avoid installing multiple CuPy variants in the same environment.
 
 ## Image/refscan coil-count mismatch
 

@@ -19,8 +19,5 @@ recon = [
 ]
 gpu = [
     { include-group = "recon" },
-    "cupy-cuda12x>=13",
+    "cupy-cuda13x>=14",
 ]
-[tool.uv]
-package = false
-default-groups = ["recon"]
